@@ -3,7 +3,7 @@ const path = require('path');
 const http = require('http');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'server', 'data');
-const DATA_FILES = ['pins.json', 'boards.json', 'auditLog.json', 'users.json', 'sessions.json'];
+const DATA_FILES = ['pins.json', 'boards.json', 'auditLog.json', 'users.json', 'sessions.json', 'likes.json'];
 
 function snapshotDataFiles() {
   const backup = {};
@@ -48,7 +48,7 @@ async function startTestServer() {
   async function requestJson(urlPath, options = {}) {
     const headers = { ...(options.headers || {}) };
     let body = options.body;
-    if (body && typeof body === 'object' && !(body instanceof Buffer)) {
+    if (body && typeof body === 'object' && !(body instanceof Buffer) && !(body instanceof FormData)) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(body);
     }
@@ -73,4 +73,16 @@ async function startTestServer() {
   return { baseUrl, requestJson, close };
 }
 
-module.exports = { startTestServer };
+async function registerTestUser(ctx, username, displayName = 'Тестовый участник') {
+  const response = await ctx.requestJson('/api/auth/register', {
+    method: 'POST',
+    body: { username, displayName, password: 'Test-account-701!' }
+  });
+  if (response.status !== 201) throw new Error('Регистрация тестового аккаунта: ' + response.data.reason);
+  return {
+    headers: { Authorization: 'Bearer ' + response.data.token },
+    user: response.data.user
+  };
+}
+
+module.exports = { startTestServer, registerTestUser };
