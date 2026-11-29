@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startTestServer } = require('./helpers/testServer');
+const { startTestServer, registerTestUser } = require('./helpers/testServer');
 
 test('GET /api/pins возвращает ленту пинов и корректно применяет режимы сортировки', async () => {
   const ctx = await startTestServer();
@@ -46,11 +46,12 @@ test('POST /api/pins публикует доброжелательный пин 
     assert.equal(created.data.status, 'approved');
     assert.ok(created.data.pin.id >= 10);
 
-    const liked = await ctx.requestJson(`/api/pins/${created.data.pin.id}/like`, { method: 'POST' });
+    const { headers } = await registerTestUser(ctx, 'api_liker');
+    const liked = await ctx.requestJson(`/api/pins/${created.data.pin.id}/like`, { method: 'POST', headers });
     assert.equal(liked.status, 200);
     assert.equal(liked.data.likes, 1);
 
-    const missing = await ctx.requestJson('/api/pins/99999/like', { method: 'POST' });
+    const missing = await ctx.requestJson('/api/pins/99999/like', { method: 'POST', headers });
     assert.equal(missing.status, 404);
   } finally {
     await ctx.close();
@@ -64,8 +65,10 @@ test('Маршруты коллекций /api/boards создают новую 
     assert.equal(initial.status, 200);
     assert.ok(initial.data.boards.length >= 3);
 
+    const { headers } = await registerTestUser(ctx, 'api_board_owner');
     const createdBoard = await ctx.requestJson('/api/boards', {
       method: 'POST',
+      headers,
       body: {
         title: 'Зимние пейзажи Урала',
         description: 'Подборка снежных вершин и хвойных троп'
@@ -76,6 +79,7 @@ test('Маршруты коллекций /api/boards создают новую 
 
     const toggled = await ctx.requestJson(`/api/boards/${createdBoard.data.board.id}/pins`, {
       method: 'POST',
+      headers,
       body: { pinId: 1 }
     });
     assert.equal(toggled.status, 200);
