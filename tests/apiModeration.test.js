@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startTestServer } = require('./helpers/testServer');
+const { startTestServer, registerTestUser } = require('./helpers/testServer');
 
 test('Безопасный поиск API блокирует запрещённые запросы и фиксирует событие в аудите', async () => {
   const ctx = await startTestServer();
@@ -45,8 +45,10 @@ test('API отклоняет запрещённые пины, спам-комм�
     assert.equal(spamComment.status, 400);
     assert.equal(spamComment.data.ok, false);
 
+    const { headers } = await registerTestUser(ctx, 'api_board_filter');
     const badBoard = await ctx.requestJson('/api/boards', {
       method: 'POST',
+      headers,
       body: {
         title: 'Ссылки https://bad.example',
         description: 'Рекламная подборка'
