@@ -31,7 +31,10 @@
       </button>
       <button id="openAuthModalBtn" class="btn-outline">👤 Войти</button>
       <div id="userChip" class="user-chip hidden">
-        <span id="userDisplayName">Гость</span>
+        <button type="button" id="profileButton" class="profile-trigger" aria-haspopup="dialog">
+          <span id="headerAvatar" class="profile-avatar" aria-hidden="true"></span>
+          <span id="userDisplayName">Гость</span>
+        </button>
         <span id="userRoleBadge" class="role-badge">Участник</span>
         <button id="logoutBtn" class="btn-logout-mini" title="Выйти из аккаунта">Выйти</button>
       </div>
@@ -343,6 +346,28 @@
     </div>
   </div>
 
+  <dialog id="profileDialog" class="modal-card profile-dialog" aria-labelledby="profileTitle">
+    <div class="modal-header">
+      <h2 id="profileTitle">Личный кабинет</h2>
+      <button type="button" id="closeProfileButton" class="modal-close" aria-label="Закрыть">✕</button>
+    </div>
+    <form id="profileForm" class="create-form profile-form">
+      <span id="dialogAvatar" class="profile-avatar profile-avatar-large" aria-hidden="true"></span>
+      <label>Имя профиля<input id="profileName" minlength="2" maxlength="40" required></label>
+      <label>Фото профиля<input id="profilePhoto" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <p>PNG, JPEG или WebP до 5 МБ.</p>
+      <button type="submit" class="btn-ruby">Сохранить профиль</button>
+      <p id="profileStatus" class="hidden" role="status"></p>
+    </form>
+    <div class="auth-tabs" role="group" aria-label="Разделы личного кабинета">
+      <button type="button" class="auth-tab" data-profile-section="pins" aria-pressed="false">Мои пины</button>
+      <button type="button" class="auth-tab" data-profile-section="likes" aria-pressed="false">Мои лайки</button>
+      <button type="button" class="auth-tab" data-profile-section="boards" aria-pressed="false">Мои коллекции</button>
+    </div>
+    <div id="profileItems" class="profile-items" aria-live="polite"></div>
+  </dialog>
+
   <script src="app.js"></script>
+  <script src="profile.js"></script>
 </body>
 </html>
