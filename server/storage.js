@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SORT_MODES, sortPins } = require('./pinSorter');
+const { pinLikeStates, toggleLike } = require('./likesStorage');
 
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'pins.json');
@@ -159,7 +160,7 @@ const INITIAL_PINS = [
 function normalizePin(pin) {
   return {
     ...pin,
-    likes: typeof pin.likes === 'number' ? pin.likes : (pin.id * 3 + 7),
+    likes: typeof pin.likes === 'number' ? pin.likes : 0,
     reports: typeof pin.reports === 'number' ? pin.reports : 0,
     moderationNote: pin.moderationNote || '',
     comments: Array.isArray(pin.comments) ? pin.comments : []
@@ -183,7 +184,7 @@ function writePins(pins) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(pins, null, 2), 'utf8');
 }
 
-function getApprovedPins({ topic, q, sort = 'newest' } = {}) {
+function getApprovedPins({ topic, q, sort = 'newest', userId } = {}) {
   let pins = readPins().filter((p) => p.status === 'approved');
   if (topic && topic !== 'Все') pins = pins.filter((p) => p.topic === topic);
   if (q) {
@@ -195,7 +196,8 @@ function getApprovedPins({ topic, q, sort = 'newest' } = {}) {
         p.tags.toLowerCase().includes(query)
     );
   }
-  return sortPins(pins, sort);
+  const states = pinLikeStates(userId);
+  return sortPins(pins.map((pin) => withLikes(pin, states.get(pin.id))), sort);
 }
 
 function getPendingPins() {
@@ -214,7 +216,7 @@ function getModerationOverview() {
   };
 }
 
-function addPin({ title, description, topic, tags, author, imageUrl, status, moderationNote = '' }) {
+function addPin({ title, description, topic, tags, author, ownerId, imageUrl, status, moderationNote = '' }) {
   const pins = readPins();
   const nextId = pins.length ? Math.max(...pins.map((p) => p.id)) + 1 : 1;
   const newPin = {
@@ -224,6 +226,7 @@ function addPin({ title, description, topic, tags, author, imageUrl, status, mod
     topic: TOPICS.includes(topic) ? topic : TOPICS[0],
     tags: (tags || '#вдохновение').trim(),
     author: (author || 'Гость RuBin').trim(),
+    ...(ownerId === undefined ? {} : { ownerId }),
     imageUrl,
     status,
     likes: 0,
@@ -237,13 +240,28 @@ function addPin({ title, description, topic, tags, author, imageUrl, status, mod
   return newPin;
 }
 
-function likePin(id) {
-  const pins = readPins();
-  const target = pins.find((p) => p.id === Number(id));
+function withLikes(pin, state) {
+  return {
+    ...pin,
+    likes: pin.likes + (state?.count || 0),
+    likedByMe: state?.likedByMe === true
+  };
+}
+
+function likePin(id, userId) {
+  const target = readPins().find((pin) => pin.id === Number(id) && pin.status === 'approved');
   if (!target) return null;
-  target.likes += 1;
-  writePins(pins);
-  return target;
+  return withLikes(target, toggleLike(userId, target.id));
+}
+
+function getUserPins(userId) {
+  const states = pinLikeStates(userId);
+  const pins = readPins().filter((pin) => pin.ownerId === userId);
+  return sortPins(pins.map((pin) => withLikes(pin, states.get(pin.id))));
+}
+
+function getLikedPins(userId) {
+  return getApprovedPins({ userId }).filter((pin) => pin.likedByMe);
 }
 
 function reportPin(id, reason = 'Жалоба пользователя на контент') {
@@ -302,6 +320,8 @@ module.exports = {
   getModerationOverview,
   addPin,
   likePin,
+  getUserPins,
+  getLikedPins,
   reportPin,
   decidePinStatus,
   getPinComments,
