@@ -249,7 +249,8 @@ app.get('/api/pins', (req, res) => {
     });
   }
 
-  const pins = storage.getApprovedPins({ topic, q: queryText, sort: activeSort });
+  const userId = extractAuthUser(req)?.id;
+  const pins = storage.getApprovedPins({ topic, q: queryText, sort: activeSort, userId });
   return res.json({
     topics: storage.TOPICS,
     sort: activeSort,
@@ -298,6 +299,7 @@ app.post('/api/pins', upload.single('image'), (req, res) => {
     topic,
     tags,
     author: resolvedAuthor,
+    ownerId: currentUser?.id,
     imageUrl: finalImageUrl,
     status: verdict.status,
     moderationNote: verdict.status === 'pending' ? verdict.reason : ''
@@ -318,10 +320,10 @@ app.post('/api/pins', upload.single('image'), (req, res) => {
   });
 });
 
-app.post('/api/pins/:id/like', (req, res) => {
-  const updated = storage.likePin(req.params.id);
+app.post('/api/pins/:id/like', requireUser, (req, res) => {
+  const updated = storage.likePin(req.params.id, req.user.id);
   if (!updated) return res.status(404).json({ ok: false, reason: 'Пин не найден' });
-  return res.json({ ok: true, likes: updated.likes, pin: updated });
+  return res.json({ ok: true, likes: updated.likes, likedByMe: updated.likedByMe, pin: updated });
 });
 
 app.post('/api/pins/:id/report', (req, res) => {
@@ -404,11 +406,35 @@ app.post('/api/moderation/:id/decision', requireModeratorAccess, (req, res) => {
   return res.json({ ok: true, status: updated.status, pin: updated });
 });
 
-app.get('/api/boards', (_req, res) => {
-  res.json({ boards: boardsStorage.getBoards() });
+app.get('/api/users/me/pins', requireUser, (req, res) => {
+  res.json({ ok: true, pins: storage.getUserPins(req.user.id) });
 });
 
-app.post('/api/boards', (req, res) => {
+app.get('/api/users/me/likes', requireUser, (req, res) => {
+  res.json({ ok: true, pins: storage.getLikedPins(req.user.id) });
+});
+
+app.get('/api/users/me/boards', requireUser, (req, res) => {
+  const boards = boardsStorage.getBoards().filter((board) => board.ownerId === req.user.id);
+  res.json({ ok: true, boards });
+});
+
+app.get('/api/boards', (req, res) => {
+  const userId = extractAuthUser(req)?.id;
+  const boards = boardsStorage.getBoards().filter((board) => boardsStorage.canAccessBoard(board, userId));
+  res.json({ boards });
+});
+
+app.get('/api/boards/:id', (req, res) => {
+  const userId = extractAuthUser(req)?.id;
+  const board = boardsStorage.getBoards().find((entry) => entry.id === Number(req.params.id));
+  if (!board || !boardsStorage.canAccessBoard(board, userId)) {
+    return res.status(404).json({ ok: false, reason: 'Коллекция не найдена.' });
+  }
+  return res.json({ ok: true, board });
+});
+
+app.post('/api/boards', requireUser, (req, res) => {
   const { title = '', description = '' } = req.body || {};
   const check = moderateBoardTitle(title, description);
   if (!check.allowed) {
@@ -420,13 +446,16 @@ app.post('/api/boards', (req, res) => {
     });
     return res.status(400).json({ ok: false, reason: check.reason });
   }
-  const board = boardsStorage.createBoard({ title, description });
+  const board = boardsStorage.createBoard({ title, description, ownerId: req.user.id });
   return res.status(201).json({ ok: true, reason: check.reason, board });
 });
 
 app.post('/api/boards/:id/pins', (req, res) => {
   const { pinId } = req.body || {};
-  const result = boardsStorage.togglePinInBoard(req.params.id, pinId);
+  const userId = extractAuthUser(req)?.id;
+  const pin = storage.readPins().find((entry) => entry.id === Number(pinId) && entry.status === 'approved');
+  if (!pin) return res.status(404).json({ ok: false, reason: 'Пин не найден.' });
+  const result = boardsStorage.togglePinInBoard(req.params.id, pin.id, userId);
   if (!result) {
     return res.status(404).json({ ok: false, reason: 'Коллекция не найдена.' });
   }

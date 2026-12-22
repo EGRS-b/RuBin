@@ -49,11 +49,16 @@ function getBoards() {
   return readBoards().sort((a, b) => b.id - a.id);
 }
 
-function createBoard({ title, description = '' }) {
+function canAccessBoard(board, userId) {
+  return board.ownerId == null || board.ownerId === userId;
+}
+
+function createBoard({ title, description = '', ownerId }) {
   const boards = readBoards();
   const nextId = boards.length ? Math.max(...boards.map((b) => b.id)) + 1 : 1;
   const newBoard = {
     id: nextId,
+    ownerId,
     title: String(title).trim(),
     description: String(description).trim(),
     pinIds: [],
@@ -64,10 +69,10 @@ function createBoard({ title, description = '' }) {
   return newBoard;
 }
 
-function togglePinInBoard(boardId, pinId) {
+function togglePinInBoard(boardId, pinId, userId) {
   const boards = readBoards();
   const board = boards.find((b) => b.id === Number(boardId));
-  if (!board) return null;
+  if (!board || !canAccessBoard(board, userId)) return null;
 
   const numPinId = Number(pinId);
   const exists = board.pinIds.includes(numPinId);
@@ -82,6 +87,7 @@ function togglePinInBoard(boardId, pinId) {
 
 module.exports = {
   getBoards,
+  canAccessBoard,
   createBoard,
   togglePinInBoard
 };
