@@ -40,7 +40,7 @@ test('Профиль принимает PNG и сохраняет прежнее
   }
 });
 
-test.skip('Лайки требуют входа, переключаются по аккаунту и выдерживают одновременные запросы', async (t) => {
+test('Лайки требуют входа, переключаются по аккаунту и выдерживают одновременные запросы', async (t) => {
   const ctx = await startTestServer();
   t.after(ctx.close);
   const route = '/api/pins/1/like';
@@ -73,7 +73,7 @@ test.skip('Лайки требуют входа, переключаются по
   assert.equal(secondFeed.data.pins.find((entry) => entry.id === 1).likedByMe, true);
 });
 
-test.skip('Чужую персональную коллекцию нельзя увидеть или изменить', async (t) => {
+test('Чужую персональную коллекцию нельзя увидеть или изменить', async (t) => {
   const ctx = await startTestServer();
   t.after(ctx.close);
   const owner = await registerTestUser(ctx, 'owner_board');
