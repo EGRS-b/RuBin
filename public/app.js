@@ -182,6 +182,7 @@ function syncRoleUI() {
     checkerPanel.classList.add('hidden');
     moderatorPanel.classList.add('hidden');
   }
+  document.dispatchEvent(new Event('rubin-profile-update'));
 }
 
 function setAuthTab(mode) {
