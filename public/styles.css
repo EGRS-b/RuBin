@@ -1211,3 +1211,13 @@ body[data-theme="dark"] .auth-demo-box strong {
 .profile-items { margin-block: .75rem; overflow-wrap: anywhere; }
 .profile-items ul { padding-inline-start: 1.25rem; }
 .profile-items li + li { margin-block-start: .35rem; }
+
+.like-chip[aria-pressed="true"],
+#detailLikeBtn[aria-pressed="true"],
+body[data-theme="dark"] .like-chip[aria-pressed="true"] {
+  background: #9a2345;
+  border-color: #9a2345;
+  color: white;
+}
+
+.board-owner-badge { font-size: .85rem; font-weight: 700; }
