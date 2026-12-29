@@ -7,6 +7,8 @@ let activeBoard = null;
 let activeDetailPin = null;
 let searchTimer = null;
 let currentUser = null;
+let feedRequest = 0;
+const pendingLikes = new Set();
 let authToken = localStorage.getItem('rubin_auth_token') || '';
 
 const pinsGrid = document.getElementById('pinsGrid');
@@ -182,6 +184,7 @@ function syncRoleUI() {
     checkerPanel.classList.add('hidden');
     moderatorPanel.classList.add('hidden');
   }
+  pinAuthorInput.readOnly = Boolean(currentUser);
   document.dispatchEvent(new Event('rubin-profile-update'));
 }
 
@@ -263,6 +266,7 @@ loginForm.addEventListener('submit', async (e) => {
     syncRoleUI();
     loginForm.reset();
     closeAuthModal();
+    await refreshPersonalizedContent();
     if (isModerator()) {
       await refreshModeratorDashboard();
     }
@@ -297,6 +301,7 @@ registerForm.addEventListener('submit', async (e) => {
     syncRoleUI();
     registerForm.reset();
     closeAuthModal();
+    await refreshPersonalizedContent();
   } catch {
     registerStatusMsg.className = 'check-result rejected';
     registerStatusMsg.textContent = 'Сервер регистрации временно недоступен.';
@@ -314,7 +319,24 @@ logoutBtn.addEventListener('click', async () => {
   localStorage.removeItem('rubin_auth_token');
   pinAuthorInput.value = '';
   commentAuthorInput.value = '';
+  allBoards = allBoards.filter((board) => board.ownerId == null);
+  boardsGrid.replaceChildren();
+  saveBoardSelect.replaceChildren();
+  toggleBoardsBtn.setAttribute('aria-expanded', 'false');
+  boardsPanel.classList.add('hidden');
+  boardsBadge.textContent = String(allBoards.length);
+  if (activeBoard?.ownerId != null) {
+    activeBoard = null;
+    activeBoardBar.classList.add('hidden');
+  }
+  allPins.forEach((pin) => { pin.likedByMe = false; });
+  if (activeDetailPin) {
+    activeDetailPin.likedByMe = false;
+    syncDetailLike(activeDetailPin);
+  }
+  renderPins();
   syncRoleUI();
+  await refreshPersonalizedContent();
 });
 
 function applyTheme(theme) {
@@ -345,9 +367,17 @@ sortBar.querySelectorAll('.sort-chip').forEach((chip) => {
   });
 });
 
-function fallbackSvg(title) {
-  const safe = encodeURIComponent(title);
-  return `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="100%" height="100%" fill="%23be123c"/><text x="50%" y="50%" fill="white" font-size="20" font-family="sans-serif" text-anchor="middle">${safe}</text></svg>`;
+function setPinImage(image, url) {
+  image.onerror = () => {
+    image.onerror = null;
+    const title = escapeHtml(image.alt);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">' +
+      '<rect width="100%" height="100%" fill="#be123c"/>' +
+      '<text x="50%" y="50%" fill="white" font-size="20" font-family="sans-serif" text-anchor="middle">' +
+      title + '</text></svg>';
+    image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  };
+  image.src = url;
 }
 
 function renderTopics(topics) {
@@ -369,8 +399,10 @@ function renderTopics(topics) {
 }
 
 async function loadBoards() {
+  const token = authToken;
   const res = await apiFetch('/api/boards');
   const data = await res.json();
+  if (!res.ok || token !== authToken) return;
   allBoards = data.boards || [];
   boardsBadge.textContent = allBoards.length;
 
@@ -379,6 +411,7 @@ async function loadBoards() {
       (b) => `
       <div class="board-card" data-board-id="${b.id}">
         <h4>📌 ${escapeHtml(b.title)}</h4>
+        ${b.ownerId != null && b.ownerId === currentUser?.id ? '<span class="board-owner-badge">Моя коллекция</span>' : ''}
         <p>${escapeHtml(b.description || 'Персональная подборка пинов')}</p>
         <span class="board-count">Пинов внутри: ${b.pinIds.length}</span>
       </div>
@@ -405,6 +438,7 @@ async function loadBoards() {
 
   if (activeBoard) {
     activeBoard = allBoards.find((b) => b.id === activeBoard.id) || null;
+    if (!activeBoard) activeBoardBar.classList.add('hidden');
   }
 }
 
@@ -426,12 +460,14 @@ document.getElementById('logoHome').addEventListener('click', () => {
 });
 
 toggleBoardsBtn.addEventListener('click', () => {
-  boardsPanel.classList.toggle('hidden');
-  loadBoards();
+  const opened = !boardsPanel.classList.toggle('hidden');
+  toggleBoardsBtn.setAttribute('aria-expanded', String(opened));
+  if (opened) loadBoards().catch(() => { boardsBadge.textContent = '—'; });
 });
 
 createBoardForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!currentUser) return openAuthModal('login');
   const payload = {
     title: document.getElementById('newBoardTitle').value,
     description: document.getElementById('newBoardDesc').value
@@ -465,6 +501,9 @@ saveToBoardBtn.addEventListener('click', async () => {
     detailStatusMsg.textContent = data.message;
     await loadBoards();
     renderPins();
+  } else {
+    detailStatusMsg.className = 'check-result rejected';
+    detailStatusMsg.textContent = data.reason || 'Не удалось обновить коллекцию.';
   }
 });
 
@@ -477,8 +516,7 @@ function renderPins() {
     .map(
       (pin) => `
       <article class="pin-card" data-id="${pin.id}">
-        <img class="pin-image" src="${pin.imageUrl}" alt="${escapeHtml(pin.title)}"
-             onerror="this.onerror=null;this.src='${fallbackSvg(pin.title)}'" />
+        <img class="pin-image" data-src="${escapeHtml(pin.imageUrl)}" alt="${escapeHtml(pin.title)}" />
         <div class="pin-body">
           <span class="pin-topic">${escapeHtml(pin.topic)}</span>
           <h3 class="pin-title">${escapeHtml(pin.title)}</h3>
@@ -487,7 +525,10 @@ function renderPins() {
             <span class="pin-author">${escapeHtml(pin.author)}</span>
             <div class="pin-stats">
               <span class="comment-count-chip">💬 ${(pin.comments || []).length}</span>
-              <button class="like-chip" data-like-id="${pin.id}">❤️ ${pin.likes || 0}</button>
+              <button type="button" class="like-chip" data-like-id="${pin.id}"
+                      aria-pressed="${Boolean(pin.likedByMe)}" aria-label="Нравится" ${pendingLikes.has(pin.id) ? 'disabled' : ''}>
+                ${pin.likedByMe ? '♥' : '♡'} ${pin.likes || 0}
+              </button>
             </div>
           </div>
         </div>
@@ -495,6 +536,8 @@ function renderPins() {
     `
     )
     .join('');
+
+  pinsGrid.querySelectorAll('img[data-src]').forEach((image) => setPinImage(image, image.dataset.src));
 
   document.querySelectorAll('.pin-card').forEach((card) => {
     card.addEventListener('click', () => {
@@ -512,6 +555,8 @@ function renderPins() {
 }
 
 async function fetchPins() {
+  const request = ++feedRequest;
+  const token = authToken;
   const params = new URLSearchParams();
   if (activeTopic !== 'Все') params.set('topic', activeTopic);
   if (searchInput.value.trim()) params.set('q', searchInput.value.trim());
@@ -519,6 +564,8 @@ async function fetchPins() {
 
   const res = await apiFetch(`/api/pins?${params.toString()}`);
   const data = await res.json();
+
+  if (!res.ok || request !== feedRequest || token !== authToken) return;
 
   if (data.topics && !allTopics.length) {
     allTopics = data.topics;
@@ -537,18 +584,58 @@ async function fetchPins() {
 
   safeSearchBanner.classList.add('hidden');
   allPins = data.pins || [];
+  if (activeDetailPin) {
+    const pin = allPins.find((entry) => entry.id === activeDetailPin.id);
+    if (pin) {
+      activeDetailPin = pin;
+      syncDetailLike(pin);
+    }
+  }
   renderPins();
 }
 
+async function refreshPersonalizedContent() {
+  await Promise.allSettled([fetchPins(), loadBoards()]);
+  renderPins();
+}
+
+function syncDetailLike(pin) {
+  detailLikeBtn.setAttribute('aria-pressed', String(Boolean(pin.likedByMe)));
+  const label = pin.likedByMe ? '♥ Понравилось' : '♡ Нравится';
+  detailLikeBtn.textContent = label + ' (' + (pin.likes || 0) + ')';
+  detailLikeBtn.disabled = pendingLikes.has(pin.id);
+}
+
 async function sendLike(id) {
-  const res = await apiFetch(`/api/pins/${id}/like`, { method: 'POST' });
-  const data = await res.json();
-  if (data.ok) {
-    await fetchPins();
-    if (activeDetailPin && activeDetailPin.id === Number(id)) {
-      activeDetailPin.likes = data.likes;
-      detailLikeBtn.textContent = `❤️ Нравится (${data.likes})`;
+  if (!currentUser) return openAuthModal('login');
+  const pinId = Number(id);
+  if (pendingLikes.has(pinId)) return;
+  const token = authToken;
+  const inDetail = activeDetailPin?.id === pinId;
+  const status = inDetail ? detailStatusMsg : document.getElementById('feedActionStatus');
+  status.className = 'check-result hidden';
+  pendingLikes.add(pinId);
+  const button = pinsGrid.querySelector('[data-like-id="' + pinId + '"]');
+  if (button) button.disabled = true;
+  if (inDetail) detailLikeBtn.disabled = true;
+  try {
+    const res = await apiFetch('/api/pins/' + pinId + '/like', { method: 'POST' });
+    const data = await res.json();
+    if (token !== authToken) return;
+    if (res.status === 401) return openAuthModal('login');
+    if (!res.ok) throw new Error(data.reason || 'Не удалось обновить лайк.');
+    allPins = allPins.map((pin) => pin.id === pinId ? data.pin : pin);
+    if (activeDetailPin?.id === pinId) activeDetailPin = data.pin;
+    await fetchPins().catch(() => {});
+  } catch (error) {
+    if (token === authToken) {
+      status.className = 'check-result rejected';
+      status.textContent = error instanceof TypeError ? 'Не удалось связаться с сервером.' : error.message;
     }
+  } finally {
+    pendingLikes.delete(pinId);
+    if (activeDetailPin?.id === pinId) syncDetailLike(activeDetailPin);
+    if (token === authToken) renderPins();
   }
 }
 
@@ -567,14 +654,14 @@ async function loadComments(pinId) {
 
 function openDetailModal(pin) {
   activeDetailPin = pin;
-  detailImage.src = pin.imageUrl;
-  detailImage.onerror = () => { detailImage.src = fallbackSvg(pin.title); };
+  detailImage.alt = pin.title;
+  setPinImage(detailImage, pin.imageUrl);
   detailTopic.textContent = pin.topic;
   detailTitle.textContent = pin.title;
   detailDesc.textContent = pin.description;
   detailAuthor.textContent = `Автор публикации: ${pin.author}`;
   detailTags.textContent = pin.tags;
-  detailLikeBtn.textContent = `❤️ Нравится (${pin.likes || 0})`;
+  syncDetailLike(pin);
   detailStatusMsg.className = 'check-result hidden';
   commentStatusMsg.className = 'check-result hidden';
   syncAuthorInputs();
@@ -794,8 +881,7 @@ async function loadPendingQueue() {
     .map(
       (pin) => `
       <div class="pending-item">
-        <img src="${pin.imageUrl}" alt="${escapeHtml(pin.title)}"
-             onerror="this.onerror=null;this.src='${fallbackSvg(pin.title)}'" />
+        <img data-src="${escapeHtml(pin.imageUrl)}" alt="${escapeHtml(pin.title)}" />
         <div>
           <strong>${escapeHtml(pin.title)}</strong> <span class="pin-author">(${escapeHtml(pin.author)})</span>
           <p class="pin-desc">${escapeHtml(pin.description)}</p>
@@ -809,6 +895,8 @@ async function loadPendingQueue() {
     `
     )
     .join('');
+
+  pendingList.querySelectorAll('img[data-src]').forEach((image) => setPinImage(image, image.dataset.src));
 
   pendingList.querySelectorAll('button[data-decide]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -888,7 +976,5 @@ okAboutModalBtn.addEventListener('click', closeAboutModal);
 refreshHealthBtn.addEventListener('click', loadSystemHealth);
 
 syncRoleUI();
-restoreSession();
-fetchPins();
-loadBoards();
+restoreSession().then(refreshPersonalizedContent);
 loadSystemHealth();
